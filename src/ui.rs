@@ -2498,7 +2498,7 @@ impl AppController {
             );
             draw_text(
                 dc,
-                "Launch Overwatch via Battle.net once per account to capture it.",
+                "Sign into an account in Battle.net once to capture its token.",
                 RECT {
                     left: r.left + self.sc(16),
                     top: r.top + self.sc(40),
