@@ -6,6 +6,9 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+};
 
 use crate::winfs;
 
@@ -50,6 +53,59 @@ pub fn is_overwatch_running() -> Result<bool, String> {
     }
 
     Ok(false)
+}
+
+/// Immediately terminate any running `Overwatch.exe` instances via `TerminateProcess`
+/// and wait for them to exit so `WEB_TOKEN` can be swapped safely without delay.
+pub fn terminate_overwatch() -> Result<bool, String> {
+    let raw_handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if raw_handle.is_null() || raw_handle == INVALID_HANDLE_VALUE {
+        return Err(String::from("Could not inspect running Windows processes"));
+    }
+    let handle = SnapshotHandle(raw_handle);
+
+    let mut entry: PROCESSENTRY32W = unsafe { zeroed() };
+    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+
+    let mut terminated_any = false;
+    let mut had_error = false;
+    let mut has_entry = unsafe { Process32FirstW(handle.0, &mut entry) } != 0;
+    while has_entry {
+        let name = winfs::from_wide(&entry.szExeFile);
+        if name.eq_ignore_ascii_case(OVERWATCH_EXE_NAME) {
+            let hproc = unsafe {
+                OpenProcess(
+                    PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
+                    0,
+                    entry.th32ProcessID,
+                )
+            };
+            if hproc.is_null() {
+                had_error = true;
+            } else {
+                let ok = unsafe { TerminateProcess(hproc, 0) } != 0;
+                if ok {
+                    unsafe {
+                        WaitForSingleObject(hproc, 5000);
+                    }
+                    terminated_any = true;
+                } else {
+                    had_error = true;
+                }
+                unsafe {
+                    CloseHandle(hproc);
+                }
+            }
+        }
+        has_entry = unsafe { Process32NextW(handle.0, &mut entry) } != 0;
+    }
+
+    if had_error && !terminated_any {
+        return Err(String::from(
+            "Could not force-close Overwatch.exe (try closing it manually)",
+        ));
+    }
+    Ok(terminated_any)
 }
 
 /// Launch Overwatch directly from `exe_path`, setting the parent directory as the

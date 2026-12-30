@@ -23,6 +23,7 @@ pub struct Settings {
     pub close_after_launch: bool,
     pub auto_capture: bool,
     pub minimize_to_tray: bool,
+    pub force_close_on_switch: bool,
 }
 
 impl Default for Settings {
@@ -35,6 +36,7 @@ impl Default for Settings {
             close_after_launch: false,
             auto_capture: true,
             minimize_to_tray: true,
+            force_close_on_switch: true,
         }
     }
 }
@@ -183,6 +185,10 @@ fn encode_store(data: &StoreData) -> Vec<u8> {
     if s.minimize_to_tray {
         flags |= 1 << 4;
     }
+    // Bit 5 is inverted so older v1 store.bin files default to `force_close_on_switch = true`.
+    if !s.force_close_on_switch {
+        flags |= 1 << 5;
+    }
     buf.push(flags);
     write_str16(&mut buf, &s.overwatch_exe_path);
 
@@ -227,6 +233,7 @@ fn decode_store(raw: &[u8]) -> Result<StoreData, String> {
         close_after_launch: (flags & (1 << 2)) != 0,
         auto_capture: (flags & (1 << 3)) != 0,
         minimize_to_tray: (flags & (1 << 4)) != 0,
+        force_close_on_switch: (flags & (1 << 5)) == 0,
     };
 
     let mut next_id = r.read_u64()?;
@@ -365,6 +372,7 @@ mod tests {
                 close_after_launch: true,
                 auto_capture: false,
                 minimize_to_tray: false,
+                force_close_on_switch: false,
             },
             next_id: 2,
             profiles: Vec::new(),

@@ -11,7 +11,7 @@ Minimal native Windows account switcher for Overwatch. Swaps the Battle.net `WEB
 5. Click **Launch** on any saved account (or right-click the tray icon and pick an account) to swap tokens and start Overwatch.
 6. Closing the window hides it to the system tray. Pass `--tray` (or enable **Start with Windows** in Settings) to start directly in the tray. Right-click a row for reorder/edit/refresh/delete options.
 
-Make sure `Overwatch.exe` is closed before switching accounts; `ow-switch` checks via ToolHelp and blocks swaps while the game is running.
+If `Overwatch.exe` is running when you switch accounts, `ow-switch` terminates it via `TerminateProcess`, waits for exit, swaps `WEB_TOKEN`, and relaunches. You can toggle this off in Settings to block switches while the game is open.
 
 ## How to compile
 

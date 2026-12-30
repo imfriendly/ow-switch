@@ -192,6 +192,7 @@ enum Action {
     OpenSaveModal,
     LoginNew,
     SignOut,
+    ForceCloseOverwatch,
     RecheckOverwatch,
     ConfirmClearUnsaved,
     CancelClearUnsaved,
@@ -207,6 +208,7 @@ enum Action {
     ToggleMinimizeToTray,
     ToggleStartWithWindows,
     ToggleLaunchOnSwitch,
+    ToggleForceCloseOnSwitch,
     ToggleCloseAfterLaunch,
     ToggleSnapshotIdentity,
     OpenDataFolder,
@@ -560,6 +562,7 @@ pub fn run_app(start_in_tray: bool) {
 #[allow(non_snake_case)]
 unsafe fn SendSelectAll(hwnd: HWND) {
     unsafe {
+        SendMessageW(hwnd, EM_SETSEL, 0, 0);
         PostMessageW(hwnd, EM_SETSEL, 0, -1);
     }
 }
@@ -822,8 +825,8 @@ impl AppController {
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32,
                 0,
                 0,
-                10,
-                10,
+                self.sc(320),
+                self.sc(22),
                 self.main_hwnd,
                 id as _,
                 self.hinstance,
@@ -1147,14 +1150,33 @@ impl AppController {
 
     fn ensure_overwatch_closed(&mut self) -> bool {
         self.refresh_process_state();
-        if self.overwatch_running {
+        if !self.overwatch_running {
+            return true;
+        }
+        if self.settings.force_close_on_switch {
+            match process::terminate_overwatch() {
+                Ok(_) => {
+                    self.refresh_process_state();
+                    if !self.overwatch_running {
+                        return true;
+                    }
+                    self.show_toast(
+                        "Overwatch.exe is still running, close it manually",
+                        ToastKind::Warning,
+                    );
+                    false
+                }
+                Err(err) => {
+                    self.show_toast(err, ToastKind::Error);
+                    false
+                }
+            }
+        } else {
             self.show_toast(
                 "Overwatch.exe is still running, close it first",
                 ToastKind::Warning,
             );
             false
-        } else {
-            true
         }
     }
 
@@ -1594,6 +1616,16 @@ impl AppController {
             Action::OpenSaveModal => self.open_save_modal(),
             Action::LoginNew => self.clear_web_token(false, true),
             Action::SignOut => self.clear_web_token(false, false),
+            Action::ForceCloseOverwatch => match process::terminate_overwatch() {
+                Ok(true) => {
+                    self.refresh_live_state(true);
+                    self.show_toast("Force-closed Overwatch.exe", ToastKind::Success);
+                }
+                Ok(false) => {
+                    self.refresh_live_state(true);
+                }
+                Err(err) => self.show_toast(err, ToastKind::Error),
+            },
             Action::RecheckOverwatch => self.refresh_live_state(true),
             Action::ConfirmClearUnsaved => {
                 let launch = self.pending_launch_after_clear;
@@ -1653,6 +1685,11 @@ impl AppController {
                 self.persist_settings();
                 self.invalidate();
             }
+            Action::ToggleForceCloseOnSwitch => {
+                self.settings.force_close_on_switch = !self.settings.force_close_on_switch;
+                self.persist_settings();
+                self.invalidate();
+            }
             Action::ToggleCloseAfterLaunch => {
                 self.settings.close_after_launch = !self.settings.close_after_launch;
                 self.persist_settings();
@@ -1687,7 +1724,7 @@ impl AppController {
             LiveStatus::Matched { .. } | LiveStatus::Unsaved(_)
         );
         let total = self.profiles.len();
-        let ow_running = self.overwatch_running;
+        let blocked_by_ow = self.overwatch_running && !self.settings.force_close_on_switch;
 
         const C_SW_LAUNCH: u32 = 1;
         const C_SW_ONLY: u32 = 2;
@@ -1702,7 +1739,7 @@ impl AppController {
             if menu.is_null() {
                 return;
             }
-            let disabled = if ow_running { MF_GRAYED } else { 0 };
+            let disabled = if blocked_by_ow { MF_GRAYED } else { 0 };
             if !row.is_active {
                 let s1 = to_wide("Switch & Launch");
                 AppendMenuW(menu, MF_STRING | disabled, C_SW_LAUNCH as usize, s1.as_ptr());
@@ -1916,22 +1953,35 @@ impl AppController {
             };
             paint_icon(dc, ic_r, IconKind::Warning, COL_AMBER);
 
-            let btn_w = self.sc(68);
             let btn_h = self.sc(24);
-            let btn_r = RECT {
-                left: r.right - self.sc(8) - btn_w,
-                top: r.top + (bh - btn_h) / 2,
+            let btn_top = r.top + (bh - btn_h) / 2;
+            let recheck_w = self.measure_button_w("Recheck", false);
+            let recheck_r = RECT {
+                left: r.right - self.sc(8) - recheck_w,
+                top: btn_top,
                 right: r.right - self.sc(8),
-                bottom: r.top + (bh + btn_h) / 2,
+                bottom: btn_top + btn_h,
+            };
+            let kill_w = self.measure_button_w("Force Close", false);
+            let kill_r = RECT {
+                left: recheck_r.left - self.sc(6) - kill_w,
+                top: btn_top,
+                right: recheck_r.left - self.sc(6),
+                bottom: btn_top + btn_h,
             };
             if let Some(fonts) = self.fonts.as_ref() {
+                let banner_msg = if self.settings.force_close_on_switch {
+                    "Overwatch.exe is running"
+                } else {
+                    "Overwatch.exe is running, close it first."
+                };
                 draw_text(
                     dc,
-                    "Overwatch.exe is running, close it first.",
+                    banner_msg,
                     RECT {
                         left: ic_r.right + self.sc(8),
                         top: r.top,
-                        right: btn_r.left - self.sc(8),
+                        right: kill_r.left - self.sc(8),
                         bottom: r.bottom,
                     },
                     fonts.small_12,
@@ -1939,7 +1989,8 @@ impl AppController {
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                 );
             }
-            self.paint_button(dc, btn_r, "Recheck", None, BtnStyle::Secondary, true, Action::RecheckOverwatch);
+            self.paint_button(dc, kill_r, "Force Close", None, BtnStyle::Danger, true, Action::ForceCloseOverwatch);
+            self.paint_button(dc, recheck_r, "Recheck", None, BtnStyle::Secondary, true, Action::RecheckOverwatch);
             y += bh;
         }
 
@@ -2090,6 +2141,7 @@ impl AppController {
                 // Right-side fixed controls (never jump on hover)
                 let btn_h = self.sc(28);
                 let btn_top = r.top + (row_h - btn_h) / 2;
+                let can_swap = !self.overwatch_running || self.settings.force_close_on_switch;
                 let (act_lbl, act_icon, act_style, act_enabled, act_cmd) = if is_active {
                     (
                         "Launch",
@@ -2103,7 +2155,7 @@ impl AppController {
                         "Launch",
                         Some(IconKind::Play),
                         BtnStyle::Secondary,
-                        !self.overwatch_running,
+                        can_swap,
                         Action::SwitchProfile {
                             id: profile.id,
                             launch: true,
@@ -2114,7 +2166,7 @@ impl AppController {
                         "Switch",
                         Some(IconKind::SwitchArrows),
                         BtnStyle::Secondary,
-                        !self.overwatch_running,
+                        can_swap,
                         Action::SwitchProfile {
                             id: profile.id,
                             launch: false,
@@ -2350,6 +2402,7 @@ impl AppController {
                 rx = r.left - gap;
             }
 
+            let can_swap = !self.overwatch_running || self.settings.force_close_on_switch;
             let ln_w = self.measure_button_w("Login New", true);
             let ln_r = RECT {
                 left: rx - ln_w,
@@ -2363,7 +2416,7 @@ impl AppController {
                 "Login New",
                 Some(IconKind::Plus),
                 BtnStyle::Secondary,
-                !self.overwatch_running,
+                can_swap,
                 Action::LoginNew,
             );
             rx = ln_r.left - gap;
@@ -2379,7 +2432,7 @@ impl AppController {
                     right: rx,
                     bottom: top + h,
                 };
-                self.paint_icon_btn(dc, so_r, IconKind::SignOut, false, false, !self.overwatch_running, Action::SignOut);
+                self.paint_icon_btn(dc, so_r, IconKind::SignOut, false, false, can_swap, Action::SignOut);
                 rx = so_r.left - gap;
             }
         }
@@ -2498,7 +2551,7 @@ impl AppController {
             "Login New",
             Some(IconKind::Plus),
             if has_live { BtnStyle::Secondary } else { BtnStyle::Primary },
-            !self.overwatch_running,
+            !self.overwatch_running || self.settings.force_close_on_switch,
             Action::LoginNew,
         );
     }
@@ -2642,6 +2695,12 @@ impl AppController {
                 Action::ToggleLaunchOnSwitch,
             ),
             (
+                "Force-close Overwatch on switch",
+                "Terminate running Overwatch.exe before swapping accounts",
+                self.settings.force_close_on_switch,
+                Action::ToggleForceCloseOnSwitch,
+            ),
+            (
                 "Close after launch",
                 "Hide/exit ow-switch after launching Overwatch",
                 self.settings.close_after_launch,
@@ -2655,7 +2714,7 @@ impl AppController {
             ),
         ];
 
-        let trow_h = self.sc(46);
+        let trow_h = self.sc(42);
         let c2_h = trow_h * (toggle_rows.len() as i32) + self.sc(8);
         let c2 = RECT {
             left: area.left,
@@ -2684,9 +2743,9 @@ impl AppController {
                     title,
                     RECT {
                         left: c2.left + self.sc(12),
-                        top: ty + self.sc(6),
+                        top: ty + self.sc(5),
                         right: sw_r.left - self.sc(10),
-                        bottom: ty + self.sc(23),
+                        bottom: ty + self.sc(21),
                     },
                     fonts.semibold_13,
                     COL_TEXT,
@@ -2697,9 +2756,9 @@ impl AppController {
                     sub,
                     RECT {
                         left: c2.left + self.sc(12),
-                        top: ty + self.sc(24),
+                        top: ty + self.sc(22),
                         right: sw_r.left - self.sc(10),
-                        bottom: ty + self.sc(40),
+                        bottom: ty + self.sc(37),
                     },
                     fonts.small_12,
                     COL_TEXT_SEC,
