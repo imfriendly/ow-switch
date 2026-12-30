@@ -59,8 +59,11 @@ fn build_app_res(sizes: &[u32]) -> Vec<u8> {
     }
     write_res_record(&mut res, 14, 1, &grp);
 
-    // Build RT_VERSION (type = 16, ordinal ID = 1)
-    let ver = build_version_info_block(0, 1, 0, 0);
+    // Build RT_VERSION (type = 16, ordinal ID = 1) using Cargo.toml version
+    let major: u16 = env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap_or(0);
+    let minor: u16 = env!("CARGO_PKG_VERSION_MINOR").parse().unwrap_or(1);
+    let patch: u16 = env!("CARGO_PKG_VERSION_PATCH").parse().unwrap_or(0);
+    let ver = build_version_info_block(major, minor, patch, 0);
     write_res_record(&mut res, 16, 1, &ver);
 
     res
