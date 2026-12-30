@@ -6,9 +6,9 @@ Minimal native Windows account switcher for Overwatch. Swaps the Battle.net `WEB
 
 1. Grab `ow-switch.exe` from the [Releases](https://github.com/imfriendly/ow-switch/releases) page (or build from source) and run it.
 2. Open Settings (gear icon) and verify your `Overwatch.exe` path (auto-detected from your Battle.net install if found).
-3. If you are already signed into an account, `ow-switch` captures it automatically.
-4. To add another account, click **Login New**. This clears the active `WEB_TOKEN` and launches Overwatch signed out. Sign in, then close Overwatch, and `ow-switch` detects the registry write and saves the account automatically.
-5. Click **Launch** on any saved account (or right-click the tray icon and pick an account) to swap tokens and start Overwatch.
+3. If you already have an active `WEB_TOKEN` from Battle.net, `ow-switch` captures it automatically.
+4. To add another account, sign into it in the Battle.net launcher and launch Overwatch once (Battle.net is what writes `WEB_TOKEN`). `ow-switch` detects the registry write and saves the account automatically; after that, you don't need Battle.net to switch to it.
+5. Click **Launch** on any saved account (or right-click the tray icon and pick an account) to swap tokens and start Overwatch directly. **Login New** clears `WEB_TOKEN` and opens Overwatch signed out for a manual one-off login.
 6. Closing the window hides it to the system tray. Pass `--tray` (or enable **Start with Windows** in Settings) to start directly in the tray. Right-click a row for reorder/edit/refresh/delete options.
 
 If `Overwatch.exe` is running when you switch accounts, `ow-switch` terminates it via `TerminateProcess`, waits for exit, swaps `WEB_TOKEN`, and relaunches. You can toggle this off in Settings to block switches while the game is open.

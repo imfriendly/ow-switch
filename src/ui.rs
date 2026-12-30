@@ -2498,7 +2498,7 @@ impl AppController {
             );
             draw_text(
                 dc,
-                "Sign in to Overwatch to capture your first account.",
+                "Launch Overwatch via Battle.net once per account to capture it.",
                 RECT {
                     left: r.left + self.sc(16),
                     top: r.top + self.sc(40),
@@ -2511,7 +2511,7 @@ impl AppController {
             );
             draw_text(
                 dc,
-                "Click Login New to clear your token and log into another.",
+                "After capture, launch or switch directly here without Battle.net.",
                 RECT {
                     left: r.left + self.sc(16),
                     top: r.top + self.sc(58),
