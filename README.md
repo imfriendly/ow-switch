@@ -2,6 +2,8 @@
 
 Minimal native Windows account switcher for Overwatch. Swaps the Battle.net `WEB_TOKEN` registry value and launches `Overwatch.exe` directly without opening the Battle.net launcher.
 
+![ow-switch](assets/screenshot.png)
+
 ## How to use
 
 1. Grab `ow-switch.exe` from the [Releases](https://github.com/imfriendly/ow-switch/releases) page (or build from source) and run it.
