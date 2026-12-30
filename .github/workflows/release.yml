@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Lint and test
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+      - name: Build release binary and PDB
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$PWD=ow-switch --remap-path-prefix=$env:USERPROFILE\.cargo=cargo --remap-path-prefix=$env:USERPROFILE\.rustup=rustup"
+          cargo build --release
+
+      - name: Compute SHA-256 checksums
+        shell: pwsh
+        run: |
+          $exeHash = (Get-FileHash target\release\ow-switch.exe -Algorithm SHA256).Hash.ToLower()
+          $pdbHash = (Get-FileHash target\release\ow_switch.pdb -Algorithm SHA256).Hash.ToLower()
+          "$exeHash  ow-switch.exe`n$pdbHash  ow_switch.pdb`n" | Set-Content -NoNewline -Encoding Ascii SHA256SUMS.txt
+          @"
+          Windows x64 build of ``ow-switch`` (built by GitHub Actions).
+
+          ### SHA-256
+
+          ``````text
+          $exeHash  ow-switch.exe
+          $pdbHash  ow_switch.pdb
+          ``````
+          "@ | Set-Content -Encoding Utf8 release-notes.md
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ow-switch-windows-x64
+          path: |
+            target/release/ow-switch.exe
+            target/release/ow_switch.pdb
+            SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag `
+              target\release\ow-switch.exe `
+              target\release\ow_switch.pdb `
+              SHA256SUMS.txt `
+              --clobber
+            gh release edit $tag --notes-file release-notes.md
+          } else {
+            gh release create $tag `
+              target\release\ow-switch.exe `
+              target\release\ow_switch.pdb `
+              SHA256SUMS.txt `
+              --title $tag `
+              --notes-file release-notes.md
+          }

@@ -1,0 +1,38 @@
+# ow-switch
+
+Minimal native Windows account switcher for Overwatch. Swaps the Battle.net `WEB_TOKEN` registry value and launches `Overwatch.exe` directly without opening the Battle.net launcher.
+
+## How to use
+
+1. Grab `ow-switch.exe` from the [Releases](https://github.com/imfriendly/ow-switch/releases) page (or build from source) and run it.
+2. Open Settings (gear icon) and verify your `Overwatch.exe` path (auto-detected from your Battle.net install if found).
+3. If you are already signed into an account, `ow-switch` captures it automatically.
+4. To add another account, click **Login New**. This clears the active `WEB_TOKEN` and launches Overwatch signed out. Sign in, then close Overwatch, and `ow-switch` detects the registry write and saves the account automatically.
+5. Click **Launch** on any saved account (or right-click the tray icon and pick an account) to swap tokens and start Overwatch.
+6. Closing the window hides it to the system tray. Pass `--tray` (or enable **Start with Windows** in Settings) to start directly in the tray. Right-click a row for reorder/edit/refresh/delete options.
+
+Make sure `Overwatch.exe` is closed before switching accounts; `ow-switch` checks via ToolHelp and blocks swaps while the game is running.
+
+## How to compile
+
+Requires the Windows MSVC Rust toolchain (`x86_64-pc-windows-msvc`).
+
+```powershell
+cargo build --release
+```
+
+Output binary: `target\release\ow-switch.exe`.
+
+Run unit tests:
+
+```powershell
+cargo test
+```
+
+## How it works
+
+- **Registry swap:** Overwatch reads its auto-login session from `HKCU\Software\Blizzard Entertainment\Battle.net\Launch Options\Pro\WEB_TOKEN` (`REG_BINARY`, DPAPI-encrypted to your Windows user). `ow-switch` copies and restores the raw bytes as-is without attempting decryption. Optionally also snapshots `HKCU\Software\Blizzard Entertainment\Battle.net\Identity\Identity` when enabled in Settings. Nothing in game memory or the Overwatch install directory is touched.
+- **Zero-polling watcher:** Uses `RegNotifyChangeKeyValue` waited on the UI thread via `MsgWaitForMultipleObjects` (`QS_ALLINPUT`), so idle CPU is 0% with no timers and no background thread.
+- **BattleTag detection:** When an unrecognized `WEB_TOKEN` appears, `ow-switch` scans `%LOCALAPPDATA%\Battle.net\CachedData.db` (`login_cache` table, read-only, skipping email columns) and matches `account_id_lo` against `%LOCALAPPDATA%\Battle.net\Account\<id>\account.db` mtimes to name the profile. Falls back to `Account N` if the Battle.net cache wasn't updated.
+- **Storage:** Everything (settings, profile metadata, raw token blobs) is stored in a single binary file at `%LOCALAPPDATA%\ow-switch\store.bin`, written atomically via `store.bin.tmp` + `FlushFileBuffers` + `MoveFileExW`. Keep this file local; do not commit or cloud-sync it.
+- **Implementation:** CRT-free `#![no_std]` Rust + Win32/GDI ClearType (`/NODEFAULTLIB`, `HeapAlloc`). Statically imports only `kernel32`, `user32`, `gdi32`, `advapi32`, and `shell32` (`comdlg32` and `dwmapi` are loaded on demand and freed). When hidden to tray, the window and GDI objects are destroyed and the working set is trimmed (~0.4 MB RAM idle).
