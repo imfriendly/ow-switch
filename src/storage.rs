@@ -146,7 +146,13 @@ impl Storage {
             return Ok(StoreData::default());
         }
         let raw = winfs::read_file(&path)?;
-        decode_store(&raw).map_err(|err| format!("Could not read {path}: {err}"))
+        let mut data = decode_store(&raw).map_err(|err| format!("Could not read {path}: {err}"))?;
+        if data.settings.overwatch_exe_path.trim().is_empty() {
+            data.settings.overwatch_exe_path = registry::detect_overwatch_exe()
+                .unwrap_or_else(|| String::from(DEFAULT_OVERWATCH_EXE));
+            let _ = self.save(&data);
+        }
+        Ok(data)
     }
 
     pub fn save(&self, data: &StoreData) -> Result<(), String> {

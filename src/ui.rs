@@ -11,12 +11,13 @@ use windows_sys::Win32::Foundation::{
     COLORREF, FreeLibrary, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CLEARTYPE_QUALITY, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
-    CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CALCRECT, DT_END_ELLIPSIS,
-    DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, Ellipse,
-    EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect,
-    LineTo, MoveToEx, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, Polygon,
-    RoundRect, SRCCOPY, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    Arc, BeginPaint, BitBlt, CLEARTYPE_QUALITY, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CALCRECT,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
+    DrawTextW, Ellipse, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, GetStockObject, HBRUSH, HDC,
+    HFONT, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
+    PS_SOLID, Polygon, RoundRect, SRCCOPY, SelectObject, SetBkColor, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LoadLibraryW,
@@ -41,9 +42,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MF_STRING, MINMAXINFO, MSG, MoveWindow, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
     PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW, RegisterWindowMessageW,
     SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage, WM_ACTIVATE, WM_COMMAND,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN, TrackPopupMenu, TranslateMessage, WM_ACTIVATE, WM_COMMAND,
     WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
     WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
     WM_NCHITTEST, WM_NCPAINT, WM_NULL, WM_PAINT, WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT,
@@ -173,6 +174,7 @@ enum IconKind {
     Play,
     SwitchArrows,
     Plus,
+    Save,
     SignOut,
     Refresh,
     Edit,
@@ -792,18 +794,21 @@ impl AppController {
     }
 
     fn destroy_native_edits(&mut self) {
+        self.suppress_edit_change = true;
         for slot in [
             &mut self.edit_exe_hwnd,
             &mut self.edit_name_hwnd,
             &mut self.edit_note_hwnd,
         ] {
-            if !slot.is_null() {
+            let old = *slot;
+            *slot = null_mut();
+            if !old.is_null() {
                 unsafe {
-                    DestroyWindow(*slot);
+                    DestroyWindow(old);
                 }
-                *slot = null_mut();
             }
         }
+        self.suppress_edit_change = false;
     }
 
     fn create_edit_box(&self, id: usize, text: &str, font: HFONT) -> HWND {
@@ -827,7 +832,7 @@ impl AppController {
         };
         if !hwnd.is_null() && !font.is_null() {
             unsafe {
-                PostMessageW(hwnd, WM_SETFONT, font as usize, 1);
+                SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
             }
         }
         hwnd
@@ -848,10 +853,13 @@ impl AppController {
                 self.create_edit_box(ID_EDIT_EXE, &self.settings.overwatch_exe_path, mono_font);
             self.suppress_edit_change = false;
         } else if !need_exe && !self.edit_exe_hwnd.is_null() {
-            unsafe {
-                DestroyWindow(self.edit_exe_hwnd);
-            }
+            self.suppress_edit_change = true;
+            let old = self.edit_exe_hwnd;
             self.edit_exe_hwnd = null_mut();
+            unsafe {
+                DestroyWindow(old);
+            }
+            self.suppress_edit_change = false;
         }
 
         // Modal Name & Note edit boxes
@@ -1415,7 +1423,12 @@ impl AppController {
     }
 
     fn launch_overwatch_with_message(&mut self, success_msg: String) {
-        let exe = self.settings.overwatch_exe_path.trim().to_owned();
+        let exe = self
+            .settings
+            .overwatch_exe_path
+            .trim()
+            .trim_matches('"')
+            .to_owned();
         match process::launch_overwatch(&exe) {
             Ok(()) => {
                 self.show_toast(success_msg, ToastKind::Success);
@@ -2333,7 +2346,7 @@ impl AppController {
                     right: rx,
                     bottom: top + h,
                 };
-                self.paint_button(dc, r, "Save", Some(IconKind::Plus), BtnStyle::Primary, true, Action::OpenSaveModal);
+                self.paint_button(dc, r, "Save", Some(IconKind::Save), BtnStyle::Primary, true, Action::OpenSaveModal);
                 rx = r.left - gap;
             }
 
@@ -2348,7 +2361,7 @@ impl AppController {
                 dc,
                 ln_r,
                 "Login New",
-                Some(IconKind::Play),
+                Some(IconKind::Plus),
                 BtnStyle::Secondary,
                 !self.overwatch_running,
                 Action::LoginNew,
@@ -2367,17 +2380,7 @@ impl AppController {
                     bottom: top + h,
                 };
                 self.paint_icon_btn(dc, so_r, IconKind::SignOut, false, false, !self.overwatch_running, Action::SignOut);
-                rx = so_r.left - self.sc(2);
-            }
-            if matches!(self.live_status, LiveStatus::Matched { .. }) {
-                let add_r = RECT {
-                    left: rx - h,
-                    top,
-                    right: rx,
-                    bottom: top + h,
-                };
-                self.paint_icon_btn(dc, add_r, IconKind::Plus, false, false, true, Action::OpenSaveModal);
-                rx = add_r.left - gap;
+                rx = so_r.left - gap;
             }
         }
 
@@ -2481,7 +2484,7 @@ impl AppController {
                 dc,
                 RECT { left: bx, top: by, right: bx + sw, bottom: by + bh },
                 "Save Current",
-                Some(IconKind::Plus),
+                Some(IconKind::Save),
                 BtnStyle::Primary,
                 true,
                 Action::OpenSaveModal,
@@ -2493,7 +2496,7 @@ impl AppController {
             dc,
             RECT { left: bx, top: by, right: bx + lw, bottom: by + bh },
             "Login New",
-            Some(IconKind::Play),
+            Some(IconKind::Plus),
             if has_live { BtnStyle::Secondary } else { BtnStyle::Primary },
             !self.overwatch_running,
             Action::LoginNew,
@@ -2586,7 +2589,7 @@ impl AppController {
         }
         self.paint_button(dc, browse_r, "Browse", None, BtnStyle::Secondary, true, Action::BrowseExe);
 
-        let exists = winfs::is_file(self.settings.overwatch_exe_path.trim());
+        let exists = winfs::is_file(self.settings.overwatch_exe_path.trim().trim_matches('"'));
         let dot_y = c1.top + self.sc(76);
         fill_circle(
             dc,
@@ -3360,6 +3363,17 @@ fn paint_icon(dc: HDC, rect: RECT, icon: IconKind, color: COLORREF) {
                 line(dc, cx - d, cy, cx + d + 1, cy);
                 line(dc, cx, cy - d, cx, cy + d + 1);
             }
+            IconKind::Save => {
+                // Downward arrow into tray
+                let d = (r * 3 / 5).max(3);
+                line(dc, cx, cy - d, cx, cy + d / 2);
+                line(dc, cx - d / 2, cy, cx, cy + d / 2);
+                line(dc, cx + d / 2, cy, cx, cy + d / 2);
+                let yb = cy + d;
+                line(dc, cx - d, yb - 2, cx - d, yb);
+                line(dc, cx - d, yb, cx + d, yb);
+                line(dc, cx + d, yb, cx + d, yb - 3);
+            }
             IconKind::Minimize => {
                 let d = (r * 3 / 5).max(3);
                 line(dc, cx - d, cy + 1, cx + d + 1, cy + 1);
@@ -3376,14 +3390,24 @@ fn paint_icon(dc: HDC, rect: RECT, icon: IconKind, color: COLORREF) {
                 line(dc, cx - d, cy, cx - d + r / 2, cy + r / 2);
             }
             IconKind::Settings => {
-                let ir = (r / 3).max(2);
-                let or = (r * 2 / 3).max(4);
-                Ellipse(dc, cx - ir, cy - ir, cx + ir + 1, cy + ir + 1);
+                // 8-tooth cog wheel (cardinal + diagonal teeth outside outer ring)
+                let or = (r * 3 / 5).max(3);
+                let ir = (r / 4).max(2);
                 Ellipse(dc, cx - or, cy - or, cx + or + 1, cy + or + 1);
-                line(dc, cx, cy - or - 2, cx, cy - or + 1);
-                line(dc, cx, cy + or, cx, cy + or + 3);
-                line(dc, cx - or - 2, cy, cx - or + 1, cy);
-                line(dc, cx + or, cy, cx + or + 3, cy);
+                Ellipse(dc, cx - ir, cy - ir, cx + ir + 1, cy + ir + 1);
+                let tooth = 2;
+                // Cardinal teeth (N, S, W, E)
+                line(dc, cx, cy - or, cx, cy - or - tooth - 1);
+                line(dc, cx, cy + or, cx, cy + or + tooth + 1);
+                line(dc, cx - or, cy, cx - or - tooth - 1, cy);
+                line(dc, cx + or, cy, cx + or + tooth + 1, cy);
+                // Diagonal teeth (NE, SE, SW, NW)
+                let d1 = (or * 7 / 10).max(2);
+                let d2 = d1 + tooth;
+                line(dc, cx + d1, cy - d1, cx + d2, cy - d2);
+                line(dc, cx + d1, cy + d1, cx + d2, cy + d2);
+                line(dc, cx - d1, cy + d1, cx - d2, cy + d2);
+                line(dc, cx - d1, cy - d1, cx - d2, cy - d2);
             }
             IconKind::SignOut => {
                 let xl = cx - r * 3 / 5;
@@ -3399,25 +3423,50 @@ fn paint_icon(dc: HDC, rect: RECT, icon: IconKind, color: COLORREF) {
                 line(dc, xr - r / 3, cy + r / 3, xr, cy);
             }
             IconKind::Refresh => {
+                // Open clockwise circular arrow (~290 deg arc + arrowhead)
                 let or = (r * 2 / 3).max(4);
-                Ellipse(dc, cx - or, cy - or, cx + or + 1, cy + or + 1);
-                // Small tick arrowhead at top-right
-                line(dc, cx + or - 1, cy - or + 1, cx + or + 2, cy - or - 1);
-                line(dc, cx + or - 1, cy - or + 1, cx + or - 3, cy - or - 2);
+                Arc(
+                    dc,
+                    cx - or,
+                    cy - or,
+                    cx + or + 1,
+                    cy + or + 1,
+                    cx + or,
+                    cy - or,
+                    cx + or,
+                    cy + or / 2,
+                );
+                let ax = cx + (or * 7 / 10).max(2);
+                let ay = cy - (or * 7 / 10).max(2);
+                line(dc, ax, ay, ax, ay - 3);
+                line(dc, ax, ay, ax - 3, ay);
             }
             IconKind::Edit => {
-                line(dc, cx - r / 2, cy + r / 2, cx + r / 3, cy - r / 3);
-                line(dc, cx + r / 3, cy - r / 3, cx + r / 2, cy - r / 6);
-                line(dc, cx + r / 2, cy - r / 6, cx - r / 3, cy + r * 2 / 3);
-                line(dc, cx - r / 2, cy + r / 2, cx - r * 2 / 3, cy + r * 2 / 3);
-                line(dc, cx - r * 2 / 3, cy + r * 2 / 3, cx - r / 3, cy + r * 2 / 3);
+                // Classic edit square with diagonal pen
+                let d = (r * 3 / 5).max(4);
+                let l = cx - d;
+                let b = cy + d;
+                let t = cy - d;
+                let ri = cx + d;
+                line(dc, cx, t, l, t);
+                line(dc, l, t, l, b);
+                line(dc, l, b, ri, b);
+                line(dc, ri, b, ri, cy);
+                // Pen stroke from top-right into center
+                line(dc, ri, t, cx - 1, cy + 1);
+                line(dc, ri, t + 1, cx, cy + 2);
             }
             IconKind::Trash => {
                 let ty = cy - r / 2;
                 let by = cy + r * 2 / 3;
+                let bx = (r / 2).max(3);
                 line(dc, cx - r * 2 / 3, ty, cx + r * 2 / 3 + 1, ty);
                 line(dc, cx - r / 4, ty - 2, cx + r / 4 + 1, ty - 2);
-                windows_sys::Win32::Graphics::Gdi::Rectangle(dc, cx - r / 2, ty, cx + r / 2 + 1, by + 1);
+                windows_sys::Win32::Graphics::Gdi::Rectangle(dc, cx - bx, ty, cx + bx + 1, by + 1);
+                if bx >= 4 {
+                    line(dc, cx - 1, ty + 2, cx - 1, by - 1);
+                    line(dc, cx + 2, ty + 2, cx + 2, by - 1);
+                }
             }
             IconKind::Folder => {
                 let l = cx - r * 2 / 3;
@@ -3756,7 +3805,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_COMMAND => {
             let ctrl_id = wparam & 0xFFFF;
             let code = ((wparam >> 16) & 0xFFFF) as u16;
-            if ctrl_id == ID_EDIT_EXE && code == EN_CHANGE_CODE && !app.suppress_edit_change {
+            if ctrl_id == ID_EDIT_EXE
+                && code == EN_CHANGE_CODE
+                && !app.suppress_edit_change
+                && !app.edit_exe_hwnd.is_null()
+                && (lparam as HWND) == app.edit_exe_hwnd
+            {
                 app.settings.overwatch_exe_path = AppController::read_edit_text(app.edit_exe_hwnd);
                 app.persist_settings();
                 app.invalidate();
